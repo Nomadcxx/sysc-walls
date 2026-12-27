@@ -25,11 +25,7 @@ func main() {
 
 	switch cmd {
 	case "set":
-		if len(os.Args) < 4 {
-			fmt.Fprintf(os.Stderr, "Usage: sysc-walls set <key> <value>\n")
-			os.Exit(1)
-		}
-		handleSetCommand(os.Args[2], os.Args[3])
+		handleSetCommand(os.Args[2:])
 	case "run":
 		handleRunCommand(os.Args[2:])
 	case "test":
@@ -52,7 +48,7 @@ func main() {
 func printUsage() {
 	fmt.Printf("Usage: sysc-walls [command] [args...]\n\n")
 	fmt.Println("Commands:")
-	fmt.Println("  set <key> <value>  Set configuration values")
+	fmt.Println("  set <key> <value>  Set one or more configuration values")
 	fmt.Println("  run [effect] [theme] Run screensaver display (foreground)")
 	fmt.Println("  test [effect] [theme] Test screensaver (10s preview)")
 	fmt.Println("  start              Start the daemon service")
@@ -65,6 +61,8 @@ func printUsage() {
 	fmt.Println("  sysc-walls set theme dracula")
 	fmt.Println("  sysc-walls set follow-shell true|false")
 	fmt.Println("  sysc-walls set timeout 5m")
+	fmt.Println("  sysc-walls set file ~/.config/sysc-walls/art.txt")
+	fmt.Println("  sysc-walls set datetime true datetime-position top")
 	fmt.Println("  sysc-walls set kitty")
 	fmt.Println("  sysc-walls set fullscreen")
 
@@ -74,55 +72,43 @@ func printUsage() {
 	fmt.Println("  sysc-walls run  # uses current config")
 }
 
-func handleSetCommand(key, value string) {
-	cfg := loadConfig()
-
-	// The confirmation is only printed once the change is on disk, so a failed
-	// write can never be reported as a success.
-	var confirm string
-
-	switch key {
-	case "effect":
-		if err := cfg.SetAnimationEffect(value); err != nil {
-			fmt.Fprintf(os.Stderr, "Error setting effect: %v\n", err)
-			os.Exit(1)
-		}
-		confirm = fmt.Sprintf("Set animation effect to: %s", value)
-	case "theme":
-		if err := cfg.SetAnimationTheme(value); err != nil {
-			fmt.Fprintf(os.Stderr, "Error setting theme: %v\n", err)
-			os.Exit(1)
-		}
-		confirm = fmt.Sprintf("Set animation theme to: %s", value)
-	case "follow-shell":
-		follow, err := strconv.ParseBool(value)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error setting shell theme following: invalid boolean %q\n", value)
-			os.Exit(1)
-		}
-		cfg.SetFollowShellTheme(follow)
-		confirm = fmt.Sprintf("Follow sysc-shell theme: %t", follow)
-	case "timeout":
-		if err := cfg.SetIdleTimeout(value); err != nil {
-			fmt.Fprintf(os.Stderr, "Error setting timeout: %v\n", err)
-			os.Exit(1)
-		}
-		confirm = fmt.Sprintf("Set idle timeout to: %s", value)
-	case "kitty":
-		cfg.SetTerminalKitty(true)
-		confirm = "Terminal set to: kitty"
-	case "xterm":
-		cfg.SetTerminalKitty(false)
-		confirm = "Terminal set to: xterm"
-	case "fullscreen":
-		cfg.SetTerminalFullscreen(true)
-		confirm = "Display mode set to: fullscreen"
-	case "windowed":
-		cfg.SetTerminalFullscreen(false)
-		confirm = "Display mode set to: windowed"
-	default:
-		fmt.Fprintf(os.Stderr, "Unknown config key: %s\n", key)
+// handleSetCommand applies every key and value in pairs, or none of them: the
+// file is written once, after the last value has been accepted. The keys that
+// take no value may stand alone.
+func handleSetCommand(pairs []string) {
+	if len(pairs) == 1 && settingTakesNoValue(pairs[0]) {
+		pairs = append(pairs, "")
+	}
+	if len(pairs) == 0 || len(pairs)%2 != 0 {
+		fmt.Fprintf(os.Stderr, "Usage: sysc-walls set <key> <value> [<key> <value>...]\n")
 		os.Exit(1)
+	}
+
+	// Defaults must not stand in for a file that could not be read: saving
+	// them would replace the user's settings.
+	cfg := config.NewConfig()
+	if err := cfg.LoadFromFile(defaultConfigPath()); err != nil {
+		fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
+		os.Exit(1)
+	}
+
+	// The confirmations are only printed once the change is on disk, so a
+	// failed write can never be reported as a success.
+	var confirm []string
+	seen := make(map[string]bool)
+	for i := 0; i < len(pairs); i += 2 {
+		key := pairs[i]
+		if seen[key] {
+			fmt.Fprintf(os.Stderr, "Config key given twice: %s\n", key)
+			os.Exit(1)
+		}
+		seen[key] = true
+		line, err := applySetting(cfg, key, pairs[i+1])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		confirm = append(confirm, line)
 	}
 
 	// A failed save is a failure. Reporting it as a warning and exiting 0
@@ -133,7 +119,78 @@ func handleSetCommand(key, value string) {
 		os.Exit(1)
 	}
 
-	fmt.Println(confirm)
+	for _, line := range confirm {
+		fmt.Println(line)
+	}
+}
+
+func settingTakesNoValue(key string) bool {
+	switch key {
+	case "kitty", "xterm", "fullscreen", "windowed":
+		return true
+	}
+	return false
+}
+
+// applySetting changes one setting in cfg and returns the line that confirms it.
+func applySetting(cfg *config.Config, key, value string) (string, error) {
+	switch key {
+	case "effect":
+		if err := cfg.SetAnimationEffect(value); err != nil {
+			return "", fmt.Errorf("Error setting effect: %w", err)
+		}
+		return fmt.Sprintf("Set animation effect to: %s", value), nil
+	case "theme":
+		if err := cfg.SetAnimationTheme(value); err != nil {
+			return "", fmt.Errorf("Error setting theme: %w", err)
+		}
+		return fmt.Sprintf("Set animation theme to: %s", value), nil
+	case "follow-shell":
+		follow, err := strconv.ParseBool(value)
+		if err != nil {
+			return "", fmt.Errorf("Error setting shell theme following: invalid boolean %q", value)
+		}
+		cfg.SetFollowShellTheme(follow)
+		return fmt.Sprintf("Follow sysc-shell theme: %t", follow), nil
+	case "timeout":
+		if err := cfg.SetIdleTimeout(value); err != nil {
+			return "", fmt.Errorf("Error setting timeout: %w", err)
+		}
+		return fmt.Sprintf("Set idle timeout to: %s", value), nil
+	case "file":
+		if err := cfg.SetAnimationFile(value); err != nil {
+			return "", fmt.Errorf("Error setting artwork: %w", err)
+		}
+		if value == "" {
+			return "Using built-in artwork", nil
+		}
+		return fmt.Sprintf("Set artwork to: %s", cfg.GetAnimationFile()), nil
+	case "datetime":
+		show, err := strconv.ParseBool(value)
+		if err != nil {
+			return "", fmt.Errorf("Error setting date and time: invalid boolean %q", value)
+		}
+		cfg.SetAnimationDatetime(show)
+		return fmt.Sprintf("Show date and time: %t", show), nil
+	case "datetime-position":
+		if err := cfg.SetDatetimePosition(value); err != nil {
+			return "", fmt.Errorf("Error setting date and time position: %w", err)
+		}
+		return fmt.Sprintf("Set date and time position to: %s", cfg.GetDatetimePosition()), nil
+	case "kitty":
+		cfg.SetTerminalKitty(true)
+		return "Terminal set to: kitty", nil
+	case "xterm":
+		cfg.SetTerminalKitty(false)
+		return "Terminal set to: xterm", nil
+	case "fullscreen":
+		cfg.SetTerminalFullscreen(true)
+		return "Display mode set to: fullscreen", nil
+	case "windowed":
+		cfg.SetTerminalFullscreen(false)
+		return "Display mode set to: windowed", nil
+	}
+	return "", fmt.Errorf("Unknown config key: %s", key)
 }
 
 func handleRunCommand(args []string) {

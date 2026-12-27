@@ -7,7 +7,7 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "1.4.1";
+      version = "1.5.0";
     in
     {
       packages = forAllSystems (system:
@@ -20,7 +20,7 @@
             inherit version;
             src = self;
 
-            vendorHash = "sha256-BXTRt72JQp06GZPu98rOuVROZDpwI9DzhynZCSqNeaw=";
+            vendorHash = "sha256-1nrS4cUQK8Zj5/mQJEiFV1gkwyqfDxieKeZZ5kEtOr0=";
             subPackages = [ "cmd/daemon" "cmd/display" "cmd/client" ];
             nativeBuildInputs = [ pkgs.makeWrapper pkgs.pkg-config ];
             buildInputs = [ pkgs.wayland ];

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	syscGo "github.com/Nomadcxx/sysc-Go/animations"
 	wallAnimations "github.com/Nomadcxx/sysc-walls/internal/animations"
@@ -681,6 +682,53 @@ func (c *Config) GetAnimationDatetime() bool {
 // GetDatetimePosition returns the datetime overlay position (top, center, bottom)
 func (c *Config) GetDatetimePosition() string {
 	return c.datetimePosition
+}
+
+// SetAnimationFile sets the custom artwork, or clears it when path is empty.
+// It refuses what GetScreensaverCommand would refuse later, and any character
+// that would read back from the config file as something else.
+func (c *Config) SetAnimationFile(path string) error {
+	if path == "" {
+		c.animationFile = ""
+		return nil
+	}
+	if strings.TrimSpace(path) != path || strings.ContainsFunc(path, unicode.IsControl) || strings.Contains(path, "$") {
+		return fmt.Errorf("artwork path cannot hold control characters, a dollar sign, or spaces at either end: %q", path)
+	}
+	if home := os.Getenv("HOME"); strings.HasPrefix(path, "~/") && filepath.IsAbs(home) {
+		path = filepath.Join(home, path[2:])
+	}
+	path = filepath.Clean(path)
+	if !isSafePath(path) {
+		return fmt.Errorf("artwork must be under ~/.local/share, ~/.config, /usr/share or /usr/local/share: %s", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot read artwork: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("artwork is not a file: %s", path)
+	}
+	c.animationFile = path
+	return nil
+}
+
+// SetAnimationDatetime shows or hides the date and time overlay.
+func (c *Config) SetAnimationDatetime(show bool) {
+	c.animationDatetime = show
+}
+
+// SetDatetimePosition sets where the date and time appear.
+func (c *Config) SetDatetimePosition(position string) error {
+	switch strings.ToLower(position) {
+	case "top", "center", "bottom":
+		c.datetimePosition = strings.ToLower(position)
+	case "centre":
+		c.datetimePosition = "center"
+	default:
+		return fmt.Errorf("invalid position %q: must be top, center or bottom", position)
+	}
+	return nil
 }
 
 // GetDatetimeInterval returns how often datetime should refresh.

@@ -226,6 +226,12 @@ sysc-walls test f-14-tomcat kanagawa
 sysc-walls set effect f-14-tomcat
 ```
 
+`set` takes several settings at once and saves all of them or none:
+
+```sh
+sysc-walls set effect rain-art file ~/.config/sysc-walls/art.txt datetime true datetime-position top
+```
+
 **Available themes:**
 `dracula`, `catppuccin`, `catppuccin-mocha`, `nord`, `tokyo-night` (`tokyonight`), `gruvbox`, `material`, `solarized`, `monochrome`, `transishardjob`, `rama`, `eldritch`, `dark`, `ayu`, `amber`, `blue`, `purple`, `green`, `orange`, `rose-pine`, `kanagawa`, `noctalia`, `eldritch-abyss`, `void`, `red`, `cyan`, `coral`, `pink`
 

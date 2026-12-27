@@ -193,3 +193,88 @@ func TestSetFailsWhenConfigCannotBeWritten(t *testing.T) {
 		t.Errorf("set reported success although the write failed; output: %s", out)
 	}
 }
+
+func TestSetSavesEverySettingInOneCall(t *testing.T) {
+	home := t.TempDir()
+	art := filepath.Join(home, ".config", "my art.txt")
+	if err := os.MkdirAll(filepath.Dir(art), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(art, []byte("art"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runClient(t, home, "set", "effect", "fire", "theme", "nord", "timeout", "7m",
+		"file", art, "datetime", "true", "datetime-position", "top")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	want := map[string]string{"effect": "fire", "theme": "nord", "timeout": "7m", "file": art, "datetime": "true", "position": "top"}
+	for key, value := range want {
+		if got := readConfigValue(t, home, key); got != value {
+			t.Errorf("%s = %q, want %q", key, got, value)
+		}
+	}
+	// A later change keeps the artwork, and an empty path clears it.
+	if out, code := runClient(t, home, "set", "effect", "rain"); code != 0 || readConfigValue(t, home, "file") != art {
+		t.Errorf("artwork lost by another change (exit %d): %s", code, out)
+	}
+	if out, code := runClient(t, home, "set", "file", ""); code != 0 || readConfigValue(t, home, "file") != "" {
+		t.Errorf("artwork not cleared (exit %d): %s", code, out)
+	}
+}
+
+func TestSetSavesNothingWhenOneSettingIsRefused(t *testing.T) {
+	home := t.TempDir()
+	if out, code := runClient(t, home, "set", "effect", "matrix"); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	for name, refused := range map[string][]string{
+		"unknown key":       {"nope", "1"},
+		"missing value":     {"theme"},
+		"key given twice":   {"effect", "rain"},
+		"bad boolean":       {"datetime", "maybe"},
+		"bad position":      {"datetime-position", "left"},
+		"missing artwork":   {"file", filepath.Join(home, ".config", "missing.txt")},
+		"artwork elsewhere": {"file", "/etc/hostname"},
+		"artwork directory": {"file", filepath.Join(home, ".config")},
+		"injected line":     {"file", filepath.Join(home, ".config", "a") + "\ntheme = nord"},
+	} {
+		out, code := runClient(t, home, append([]string{"set", "effect", "fire"}, refused...)...)
+		if code == 0 || strings.Contains(out, "Set animation effect to:") {
+			t.Errorf("%s: exit %d, output %q", name, code, out)
+		}
+		if got := readEffect(t, home); got != "matrix" {
+			t.Errorf("%s: effect became %q", name, got)
+		}
+	}
+}
+
+func TestSetKeepsAConfigItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	home := t.TempDir()
+	path := filepath.Join(home, ".config", "sysc-walls", "daemon.conf")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[idle]\ntimeout = 42m\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runClient(t, home, "set", "effect", "fire"); code == 0 {
+		t.Errorf("reported success over an unreadable config: %s", out)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readConfigValue(t, home, "timeout"); got != "42m" {
+		t.Errorf("timeout = %q, the unreadable config was replaced", got)
+	}
+}
+
+func TestSetTerminalKeysStandAlone(t *testing.T) {
+	home := t.TempDir()
+	if out, code := runClient(t, home, "set", "xterm"); code != 0 || readConfigValue(t, home, "kitty") != "false" {
+		t.Errorf("set xterm: exit %d, %s", code, out)
+	}
+}
